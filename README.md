@@ -173,6 +173,9 @@ olist-data-platform/
 ├── README.md
 ├── olist-azure-databricks-implementierungsplan.md
 ├── olist-data-platform/databricks/
+│   ├── 00_setup/
+│   │   ├── 01_ingest_kaggle_olist.py
+│   │   └── 02_split_historical_and_stream.py
 │   ├── pipelines/
 │   │   ├── 00_create_pipeline_schemas.sql
 │   │   ├── validate_pipeline.py
@@ -197,11 +200,20 @@ The German implementation plan is the step-by-step Azure checklist. This README 
 ### Prerequisites
 
 - Azure resources above, Unity Catalog, and volume `olist.raw.landing`
-- Historical CSVs in `/Volumes/olist/raw/landing/historical`
+- Historical CSVs in `/Volumes/olist/raw/landing/historical`, see [Historical data](#historical-data-one-time-setup)
 - Pipeline schemas from `00_create_pipeline_schemas.sql`
-- Key Vault secrets for Event Hubs listen and the Search admin key
+- Key Vault secrets for the Kaggle API token, Event Hubs listen, and the Search admin key
 - Node.js 24+, Python 3, Azure CLI (`az login`)
 - Search service identity enabled, with **Storage Blob Data Reader** on the storage account
+
+### Historical data (one-time setup)
+
+Run these notebooks once in Databricks, before the first pipeline update. The pipeline reads the resulting files and never contacts Kaggle.
+
+1. `01_ingest_kaggle_olist` downloads the nine CSVs to `/Volumes/olist/raw/landing/kaggle_full`. The Kaggle token is read from scope `olist-kv-scope`. The widget `kaggle_secret_key` sets the secret name, default `kaggle-api-token`.
+2. `02_split_historical_and_stream` splits the orders at `2018-05-01`. Earlier orders go to `historical/<table>/`. Later orders become JSON events in `stream_simulation/sample_events.jsonl` for the web app simulator.
+
+The second notebook stops if `historical/` already contains data. Rewriting the files would make Auto Loader append every historical row to Bronze again.
 
 ### Pipeline
 
