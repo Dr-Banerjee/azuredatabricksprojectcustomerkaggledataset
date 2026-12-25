@@ -1,0 +1,57 @@
+export const PRODUCT_CATEGORIES = [
+  "electronics",
+  "computers_accessories",
+  "health_beauty",
+  "housewares",
+  "sports_leisure",
+  "furniture_decor",
+  "watches_gifts",
+  "telephony",
+  "toys",
+  "bed_bath_table",
+  "auto",
+  "cool_stuff",
+  "perfumery",
+  "garden_tools",
+  "baby",
+] as const;
+
+export const BRAZIL_STATES = [
+  "AC",
+  "AL",
+  "AP",
+  "AM",
+  "BA",
+  "CE",
+  "DF",
+  "ES",
+  "GO",
+  "MA",
+  "MT",
+  "MS",
+  "MG",
+  "PA",
+  "PB",
+  "PR",
+  "PE",
+  "PI",
+  "RJ",
+  "RN",
+  "RS",
+  "RO",
+  "RR",
+  "SC",
+  "SP",
+  "SE",
+  "TO",
+] as const;
+
+export const PAYMENT_LABELS: Record<
+  "credit_card" | "boleto" | "voucher" | "debit_card",
+  string
+> = {
+  credit_card: "Credit card",
+  boleto: "Boleto",
+  voucher: "Voucher",
+  debit_card: "Debit card",
+};
