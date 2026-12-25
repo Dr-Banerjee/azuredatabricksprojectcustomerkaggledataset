@@ -86,7 +86,7 @@ Two flows write the table:
 
 **Why a One Big Table.** Gold needs a self-contained CDC feed. If Silver stored separate entity tables, a late payment or review would require Gold to re-join history. A full snapshot lets Gold keep the newest row and ignore older ones.
 
-**Why append-only.** New events do not rewrite earlier Silver rows. Historical items are cleaned once. A later live event for the same order appends a new snapshot. That keeps Silver cheap to update and gives Gold a sequenced change log.
+**Why append-only.** New events do not rewrite earlier Silver rows. Historical items are cleaned and deduplicated once. A later live event for the same order appends a new snapshot. That keeps Silver cheap to update and gives Gold a sequenced change log.
 
 **Why complete snapshots.** AUTO CDC can keep the latest row. It cannot invent missing joins after the fact. If a live event omitted payments, the snapshot must say so explicitly (`NULL`), not omit the columns.
 
@@ -128,6 +128,23 @@ CDC settings:
 `dim_date` stays a materialized view. It is generated from a date range, not from arriving events, so CDC would add nothing.
 
 After the first deploy of these table types, run a **full refresh**. Later updates are incremental.
+
+### Deduplication happens in two places
+
+| Data | Where | How | Which row wins |
+|---|---|---|---|
+| Historical CSVs | Silver, before the joins | `_dedup_latest` in `silver.py` | Most recently ingested row per business key |
+| Live events | Gold | AUTO CDC in `gold.py` | Highest `(_source_rank, _cdc_ts, event_id)` per key |
+
+Bronze never deduplicates. It keeps every row and event as it arrived.
+
+**Why historical data is deduplicated before the joins.** A duplicate order or customer would multiply the item rows, and a duplicate payment would inflate the order total.
+
+**Why live events are not deduplicated in Silver.** Silver is an append-only log, so a repeated or updated order adds new snapshots. Gold reduces them to one current row per key. If the same event is sent twice, Silver holds it twice and Gold holds it once.
+
+Historical rows pass through AUTO CDC as well, so a live event for a historical order replaces the older values. `NULL` values do not overwrite existing ones.
+
+Known limitation: rows ingested in the same batch can share the same `_ingested_at`. If their keys are also equal, the row that is kept is arbitrary.
 
 ### Unity Catalog, volumes, and two storage containers
 
