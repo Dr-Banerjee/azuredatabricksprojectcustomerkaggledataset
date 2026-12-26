@@ -77,18 +77,18 @@ Invalid values are not dropped in Bronze. Filtering belongs in Silver, where the
 
 Silver has a single table: `olist.silver_pl.obt_order_items`.
 
-Each row is a **complete order-item snapshot** at grain `(order_id, order_item_id)`. The row already contains customer, product, seller, payments, review, delivery metrics, and order totals. Duplicate keys are allowed. The current state of an item is not stored in Silver.
+Each row is an **order-item snapshot** at grain `(order_id, order_item_id)`, with columns for customer, product, seller, payments, review, delivery metrics, and order totals. Historical rows are filled from the joined source tables. Live rows contain what the event contains, and every other column is `NULL`. Duplicate keys are allowed. The current state of an item is not stored in Silver.
 
 Two flows write the table:
 
 - `obt_order_items_historical` (`once=True`) backfills historical Bronze once.
 - `obt_order_items_stream` appends one snapshot per item for every new Event Hubs order.
 
-**Why a One Big Table.** Gold needs a self-contained CDC feed. If Silver stored separate entity tables, a late payment or review would require Gold to re-join history. A full snapshot lets Gold keep the newest row and ignore older ones.
+**Why a One Big Table.** Gold needs a self-contained CDC feed. If Silver stored separate entity tables, a late payment or review would require Gold to re-join history. With one wide row per item, Gold only has to combine rows that share a key.
 
 **Why append-only.** New events do not rewrite earlier Silver rows. Historical items are cleaned and deduplicated once. A later live event for the same order appends a new snapshot. That keeps Silver cheap to update and gives Gold a sequenced change log.
 
-**Why complete snapshots.** AUTO CDC can keep the latest row. It cannot invent missing joins after the fact. If a live event omitted payments, the snapshot must say so explicitly (`NULL`), not omit the columns.
+**Why live events are not joined to historical data.** Those joins would read and deduplicate the historical tables again whenever new events arrive, even for a single order. Without them, the work per update depends only on the number of new events. Values the event does not contain are written as `NULL`, and Gold keeps the existing value for that key.
 
 Silver rules that matter downstream:
 
@@ -97,7 +97,8 @@ Silver rules that matter downstream:
 - Historical snapshots fill missing payment amounts with `0.00`.
 - Live events without payments leave those columns `NULL`, so Gold CDC can keep the previous amounts.
 - For each `order_id`, the review with the newest `review_creation_date` wins.
-- Live events are enriched from historical dimensions when the keys already exist.
+- Live events have no delivery dates, so `delivery_time_days`, `estimated_vs_actual_days`, and `is_delayed` are `NULL`.
+- The event timestamp is used as the purchase date. A live event for an existing order therefore replaces its original purchase date in Gold. The web form always creates new orders, so this only affects direct API calls with an existing `order_id`.
 - CDC sequence columns: `_source_rank` (`0` historical, `1` stream), `_cdc_ts`, `event_id`.
 
 ### Gold tables are AUTO CDC SCD Type 1
@@ -119,7 +120,7 @@ SCD Type 1 overwrites the previous row for the same key. The star schema answers
 CDC settings:
 
 - Sequence: `STRUCT(_source_rank, _cdc_ts, event_id)`. Stream rows outrank historical rows. Later timestamps win. `event_id` breaks remaining ties.
-- `ignore_null_updates=True`. A live snapshot with `NULL` payments does not wipe historical payment amounts.
+- `ignore_null_updates=True`. `NULL` columns in a live row, such as product weight or missing payments, do not wipe existing values.
 - Surrogate keys are `sha2(..., 256)` of the business key, computed in the CDC feed.
 - Sequence columns are excluded from the stored Gold tables.
 

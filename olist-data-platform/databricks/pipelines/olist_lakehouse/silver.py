@@ -727,29 +727,11 @@ def _stream_obt_snapshot():
         "_ingested_at",
     )
 
-    hist_orders_df = _historical_orders()
-    hist_customers_df = _historical_customers()
-    hist_products_df = _historical_products()
-    hist_sellers_df = _historical_sellers()
-
-    joined_df = (
+    # No joins to historical tables, so the work per update depends only on new events.
+    # Columns the event does not contain stay NULL. Gold ignores NULL updates and
+    # keeps the historical value when the key already exists.
+    snapshot_df = (
         items_df.alias("e")
-        .join(hist_orders_df.alias("o"), col("e.order_id") == col("o.order_id"), "left")
-        .join(
-            hist_customers_df.alias("c"),
-            coalesce(col("e.customer_id"), col("o.customer_id")) == col("c.customer_id"),
-            "left",
-        )
-        .join(
-            hist_products_df.alias("p"),
-            col("e.item.product_id") == col("p.product_id"),
-            "left",
-        )
-        .join(
-            hist_sellers_df.alias("s"),
-            col("e.item.seller_id") == col("s.seller_id"),
-            "left",
-        )
         .select(
             col("e.order_id").alias("order_id"),
             col("e.item.order_item_id").cast("string").alias("order_item_id"),
@@ -758,38 +740,27 @@ def _stream_obt_snapshot():
             lit(None).cast("string").alias("shipping_limit_date"),
             col("e.item.price").cast("decimal(10,2)").alias("price"),
             col("e.item.freight_value").cast("decimal(10,2)").alias("freight_value"),
-            coalesce(col("e.customer_id"), col("o.customer_id")).alias("customer_id"),
-            coalesce(lower(trim(col("e.order_status"))), col("o.order_status")).alias(
-                "order_status"
-            ),
-            coalesce(
-                to_timestamp(col("e.event_timestamp")), col("o.order_purchase_timestamp")
-            ).alias("order_purchase_timestamp"),
-            col("o.order_approved_at").alias("order_approved_at"),
-            col("o.order_delivered_carrier_date").alias("order_delivered_carrier_date"),
-            col("o.order_delivered_customer_date").alias("order_delivered_customer_date"),
-            col("o.order_estimated_delivery_date").alias("order_estimated_delivery_date"),
-            col("c.customer_unique_id").alias("customer_unique_id"),
-            col("c.customer_zip_code_prefix").alias("customer_zip_code_prefix"),
-            coalesce(lower(trim(col("e.customer_city"))), col("c.customer_city")).alias(
-                "customer_city"
-            ),
-            coalesce(upper(trim(col("e.customer_state"))), col("c.customer_state")).alias(
-                "customer_state"
-            ),
-            col("p.product_category_name").alias("product_category_name"),
-            coalesce(
-                lower(trim(col("e.item.product_category_en"))),
-                col("p.product_category_name_en"),
-            ).alias("product_category_name_en"),
-            col("p.product_weight_g").alias("product_weight_g"),
-            col("p.product_length_cm").alias("product_length_cm"),
-            col("p.product_height_cm").alias("product_height_cm"),
-            col("p.product_width_cm").alias("product_width_cm"),
-            col("p.product_photos_qty").alias("product_photos_qty"),
-            col("s.seller_zip_code_prefix").alias("seller_zip_code_prefix"),
-            col("s.seller_city").alias("seller_city"),
-            col("s.seller_state").alias("seller_state"),
+            col("e.customer_id").alias("customer_id"),
+            lower(trim(col("e.order_status"))).alias("order_status"),
+            to_timestamp(col("e.event_timestamp")).alias("order_purchase_timestamp"),
+            lit(None).cast("timestamp").alias("order_approved_at"),
+            lit(None).cast("timestamp").alias("order_delivered_carrier_date"),
+            lit(None).cast("timestamp").alias("order_delivered_customer_date"),
+            lit(None).cast("timestamp").alias("order_estimated_delivery_date"),
+            lit(None).cast("string").alias("customer_unique_id"),
+            lit(None).cast("string").alias("customer_zip_code_prefix"),
+            lower(trim(col("e.customer_city"))).alias("customer_city"),
+            upper(trim(col("e.customer_state"))).alias("customer_state"),
+            lit(None).cast("string").alias("product_category_name"),
+            lower(trim(col("e.item.product_category_en"))).alias("product_category_name_en"),
+            lit(None).cast("int").alias("product_weight_g"),
+            lit(None).cast("int").alias("product_length_cm"),
+            lit(None).cast("int").alias("product_height_cm"),
+            lit(None).cast("int").alias("product_width_cm"),
+            lit(None).cast("int").alias("product_photos_qty"),
+            lit(None).cast("string").alias("seller_zip_code_prefix"),
+            lit(None).cast("string").alias("seller_city"),
+            lit(None).cast("string").alias("seller_state"),
             col("e.paid_credit_card").cast("decimal(10,2)").alias("paid_credit_card"),
             col("e.paid_boleto").cast("decimal(10,2)").alias("paid_boleto"),
             col("e.paid_voucher").cast("decimal(10,2)").alias("paid_voucher"),
@@ -822,7 +793,12 @@ def _stream_obt_snapshot():
             coalesce(col("e.event_id"), lit("")).alias("event_id"),
         )
     )
-    return _with_delivery_metrics(joined_df).select(*OBT_COLUMNS)
+    return (
+        _with_delivery_metrics(snapshot_df)
+        # Unknown for live events. False would overwrite a historical True in Gold.
+        .withColumn("is_delayed", lit(None).cast("boolean"))
+        .select(*OBT_COLUMNS)
+    )
 
 
 dp.create_streaming_table(
@@ -845,7 +821,7 @@ def obt_order_items_historical():
     target=OBT_TABLE,
     name=STREAM_FLOW,
     depends_on=HISTORICAL_FLOW,
-    comment="Append complete OBT snapshots from new Event Hubs order events",
+    comment="Append one OBT row per item from new Event Hubs order events",
 )
 def obt_order_items_stream():
     return _stream_obt_snapshot()
